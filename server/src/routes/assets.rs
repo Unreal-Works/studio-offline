@@ -67,6 +67,26 @@ pub fn routes() -> Router<Arc<AppState>> {
         .route("/ddl/{id}", get(handle_asset_by_path))
         .route("/v1/assets/batch", post(handle_assets_batch))
         .route("/v1/assets/batch/", post(handle_assets_batch))
+        .route("/Data/Upload.ashx", get(handle_data_upload_ashx))
+        .route("/Data/Upload.ashx/", get(handle_data_upload_ashx))
+}
+
+async fn handle_data_upload_ashx(Query(query): Query<HashMap<String, String>>) -> Response {
+    let asset_id = ["assetid", "assetId", "a", "b"]
+        .iter()
+        .find_map(|key| query.get(*key))
+        .and_then(|v| v.parse::<i64>().ok())
+        .unwrap_or(0);
+
+    if asset_id > 0 {
+        (
+            [(axum::http::header::CONTENT_TYPE, "text/plain")],
+            "1",
+        )
+            .into_response()
+    } else {
+        StatusCode::BAD_REQUEST.into_response()
+    }
 }
 
 async fn handle_assets_batch(

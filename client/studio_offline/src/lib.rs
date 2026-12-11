@@ -1,6 +1,7 @@
 use minhook_sys::*;
 use windows::{
-    Win32::Foundation::*, Win32::System::Console::*, Win32::System::Memory::*,
+    core::PCSTR, Win32::Foundation::*, Win32::System::Console::*,
+    Win32::System::Diagnostics::Debug::*, Win32::System::Memory::*,
     Win32::System::SystemServices::*,
 };
 
@@ -30,7 +31,13 @@ extern "system" fn DllMain(_hmod: HMODULE, reason: u32, _reserved: *mut std::ffi
             || std::env::args().any(|arg| arg == "--offline"))
     {
         unsafe {
-            let _ = AllocConsole();
+            if AttachConsole(ATTACH_PARENT_PROCESS).is_err() && GetConsoleWindow().0 == 0 {
+                OutputDebugStringA(PCSTR(
+                    c"Studio-Offline: unable to attach to the parent console".as_ptr() as _,
+                ));
+                return TRUE;
+            }
+
             let mut f = std::ptr::null_mut();
             let stdin_file = __acrt_iob_func(0);
             let stdout_file = __acrt_iob_func(1);
@@ -40,12 +47,19 @@ extern "system" fn DllMain(_hmod: HMODULE, reason: u32, _reserved: *mut std::ffi
                 c"r".as_ptr() as _,
                 stdin_file,
             );
-            let _ = freopen_s(
+            let stdout_result = freopen_s(
                 &mut f,
                 c"CONOUT$".as_ptr() as _,
                 c"w".as_ptr() as _,
                 stdout_file,
             );
+            if stdout_result != 0 {
+                OutputDebugStringA(PCSTR(
+                    c"Studio-Offline: unable to redirect output to the parent console".as_ptr()
+                        as _,
+                ));
+                return TRUE;
+            }
             println!("Starting Studio-Offline");
 
             MH_Initialize();
@@ -60,16 +74,6 @@ extern "system" fn DllMain(_hmod: HMODULE, reason: u32, _reserved: *mut std::ffi
                 println!("FromComponents: 0x{addr:x}");
             }
 
-            if let Some(trustcheck_addr) = scanner::aob_scan(patterns::TRUSTCHECK) {
-                MH_CreateHook(
-                    trustcheck_addr as _,
-                    hooks::trustcheck_hook as _,
-                    &raw mut hooks::OG_TC as *mut _ as *mut _,
-                );
-                MH_EnableHook(trustcheck_addr as _);
-                println!("TrustCheck: 0x{trustcheck_addr:x}");
-            }
-
             if let Some(httprequest_addr) = scanner::aob_scan(patterns::HTTP_REQUEST_URL) {
                 MH_CreateHook(
                     httprequest_addr as _,
@@ -78,6 +82,34 @@ extern "system" fn DllMain(_hmod: HMODULE, reason: u32, _reserved: *mut std::ffi
                 );
                 MH_EnableHook(httprequest_addr as _);
                 println!("HttpRequest_notTrusted: 0x{httprequest_addr:x}");
+            }
+
+            println!("Redirecting latest-place-version URL...");
+            if let Some((base, size)) = scanner::get_module_info("RobloxStudioBeta.exe") {
+                let old_url = "https://data.%1/Data/Upload.ashx?assetid=%2";
+                if let Some(url_addr) = scanner::scan_string(base, size, old_url) {
+                    println!("Found latest-place-version URL at 0x{url_addr:x}");
+                    let replacement = "http://localhost/Data/Upload.ashx?a=%1&b=%2";
+                    assert_eq!(old_url.len(), replacement.len());
+                    let ptr = url_addr as *mut u8;
+                    let mut old_protect = PAGE_PROTECTION_FLAGS(0);
+                    let _ = VirtualProtect(
+                        ptr as *const _,
+                        replacement.len(),
+                        PAGE_EXECUTE_READWRITE,
+                        &mut old_protect,
+                    );
+                    std::ptr::copy_nonoverlapping(
+                        replacement.as_ptr(),
+                        ptr,
+                        replacement.len(),
+                    );
+                    let _ =
+                        VirtualProtect(ptr as *const _, replacement.len(), old_protect, &mut old_protect);
+                    println!("Patched latest-place-version URL -> {replacement}");
+                } else {
+                    println!("Failed to find latest-place-version URL");
+                }
             }
 
             // i don't know why the security cookie check is failing so let's just patch it

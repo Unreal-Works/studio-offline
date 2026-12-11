@@ -7,11 +7,15 @@ use windows::{
 static mut COMPARE_BROWSER_VERSIONS: Option<
     unsafe extern "system" fn(PCWSTR, PCWSTR, *mut i32) -> HRESULT,
 > = None;
-static mut CREATE_ENVIRONMENT: Option<
+static mut CREATE_ENVIRONMENT: Option<unsafe extern "system" fn(*mut c_void) -> HRESULT> = None;
+static mut CREATE_ENVIRONMENT_WITH_OPTIONS: Option<
     unsafe extern "system" fn(PCWSTR, PCWSTR, *mut c_void, *mut c_void) -> HRESULT,
 > = None;
 static mut GET_VERSION_STRING: Option<unsafe extern "system" fn(PCWSTR, *mut PWSTR) -> HRESULT> =
     None;
+static mut GET_VERSION_STRING_WITH_OPTIONS: Option<
+    unsafe extern "system" fn(PCWSTR, *mut c_void, *mut PWSTR) -> HRESULT,
+> = None;
 
 #[no_mangle]
 extern "system" fn DllMain(_hmod: HMODULE, reason: u32, _reserved: *mut c_void) -> BOOL {
@@ -33,10 +37,21 @@ extern "system" fn DllMain(_hmod: HMODULE, reason: u32, _reserved: *mut c_void) 
 
                 let addr = GetProcAddress(
                     lib,
-                    PCSTR(c"CreateCoreWebView2EnvironmentWithOptions".as_ptr() as *const u8),
+                    PCSTR(c"CreateCoreWebView2Environment".as_ptr() as *const u8),
                 );
                 if let Some(addr) = addr {
                     CREATE_ENVIRONMENT = Some(std::mem::transmute::<
+                        unsafe extern "system" fn() -> isize,
+                        unsafe extern "system" fn(*mut c_void) -> HRESULT,
+                    >(addr));
+                }
+
+                let addr = GetProcAddress(
+                    lib,
+                    PCSTR(c"CreateCoreWebView2EnvironmentWithOptions".as_ptr() as *const u8),
+                );
+                if let Some(addr) = addr {
+                    CREATE_ENVIRONMENT_WITH_OPTIONS = Some(std::mem::transmute::<
                         unsafe extern "system" fn() -> isize,
                         unsafe extern "system" fn(
                             PCWSTR,
@@ -55,6 +70,20 @@ extern "system" fn DllMain(_hmod: HMODULE, reason: u32, _reserved: *mut c_void) 
                     GET_VERSION_STRING = Some(std::mem::transmute::<
                         unsafe extern "system" fn() -> isize,
                         unsafe extern "system" fn(PCWSTR, *mut PWSTR) -> HRESULT,
+                    >(addr));
+                }
+
+                let addr = GetProcAddress(
+                    lib,
+                    PCSTR(
+                        c"GetAvailableCoreWebView2BrowserVersionStringWithOptions".as_ptr()
+                            as *const u8,
+                    ),
+                );
+                if let Some(addr) = addr {
+                    GET_VERSION_STRING_WITH_OPTIONS = Some(std::mem::transmute::<
+                        unsafe extern "system" fn() -> isize,
+                        unsafe extern "system" fn(PCWSTR, *mut c_void, *mut PWSTR) -> HRESULT,
                     >(addr));
                 }
             }
@@ -80,19 +109,47 @@ pub unsafe extern "system" fn CompareBrowserVersions(
 /// # Safety
 /// CLIPPY NEEDS THIS.
 #[no_mangle]
+pub unsafe extern "system" fn CreateCoreWebView2Environment(
+    environment_created_handler: *mut c_void,
+) -> HRESULT {
+    if let Some(func) = CREATE_ENVIRONMENT {
+        func(environment_created_handler)
+    } else {
+        E_FAIL
+    }
+}
+
+/// # Safety
+/// CLIPPY NEEDS THIS.
+#[no_mangle]
 pub unsafe extern "system" fn CreateCoreWebView2EnvironmentWithOptions(
     browser_executable_folder: PCWSTR,
     user_data_folder: PCWSTR,
     environment_options: *mut c_void,
     environment_created_handler: *mut c_void,
 ) -> HRESULT {
-    if let Some(func) = CREATE_ENVIRONMENT {
+    if let Some(func) = CREATE_ENVIRONMENT_WITH_OPTIONS {
         func(
             browser_executable_folder,
             user_data_folder,
             environment_options,
             environment_created_handler,
         )
+    } else {
+        E_FAIL
+    }
+}
+
+/// # Safety
+/// CLIPPY NEEDS THIS.
+#[no_mangle]
+pub unsafe extern "system" fn GetAvailableCoreWebView2BrowserVersionStringWithOptions(
+    browser_executable_folder: PCWSTR,
+    environment_options: *mut c_void,
+    version_info: *mut PWSTR,
+) -> HRESULT {
+    if let Some(func) = GET_VERSION_STRING_WITH_OPTIONS {
+        func(browser_executable_folder, environment_options, version_info)
     } else {
         E_FAIL
     }

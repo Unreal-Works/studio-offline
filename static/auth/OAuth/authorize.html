@@ -95,6 +95,11 @@
             let name = params.get("state");
             window.location.href = "roblox-studio-auth:/?code=a&state=" + name;
         }
+        // Auto-login: redirect immediately so Studio signs in without a manual click.
+        // The button above remains as a fallback if the redirect is blocked.
+        window.addEventListener("load", function () {
+            setTimeout(redirectToRobloxStudio, 300);
+        });
     </script>
 
 </body>
